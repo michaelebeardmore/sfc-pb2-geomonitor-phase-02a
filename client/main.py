@@ -1,16 +1,17 @@
-"""GeoMonitor CLI — Phase I entry point."""
+"""GeoMonitor CLI — Phase II entry point."""
 
 import sys
-
 import requests.exceptions
-from usgs_client import fetch_earthquakes
+
+from api_client import get_events, get_live_earthquakes
+
 from earthquake import (
-    parse_earthquake,
     filter_by_magnitude,
     filter_by_keyword,
     filter_by_time,
     sort_earthquakes,
 )
+
 from display import (
     format_significant_earthquake,
     display_earthquakes,
@@ -19,16 +20,8 @@ from display import (
 
 
 def parse_args(args):
-    """Parse command-line arguments into an options dict.
+    """Parse command-line arguments."""
 
-    Supported flags:
-        --magnitude FLOAT   Minimum magnitude filter
-        --keyword STRING    Filter by place keyword
-        --hours INT         Only show earthquakes from last N hours
-        --period STRING     Time period for USGS query (hour/day/week/month)
-        --sort STRING       Sort key (magnitude or time)
-        --significant       Show significant quakes (M >= 4.5) with extra detail
-    """
     options = {
         "time_period": "day",
         "min_magnitude": None,
@@ -38,28 +31,32 @@ def parse_args(args):
         "significant": False,
     }
 
+    value_flags = {
+        "--magnitude": ("min_magnitude", float),
+        "--keyword": ("keyword", str),
+        "--hours": ("hours", int),
+        "--period": ("time_period", str),
+        "--sort": ("sort_by", str),
+    }
+
     i = 0
+
     while i < len(args):
-        if args[i] == "--magnitude" and i + 1 < len(args):
-            options["min_magnitude"] = float(args[i + 1])
+        flag = args[i]
+
+        if flag in value_flags and i + 1 < len(args):
+            key, convert = value_flags[flag]
+            options[key] = convert(args[i + 1])
             i += 2
-        elif args[i] == "--keyword" and i + 1 < len(args):
-            options["keyword"] = args[i + 1]
-            i += 2
-        elif args[i] == "--hours" and i + 1 < len(args):
-            options["hours"] = int(args[i + 1])
-            i += 2
-        elif args[i] == "--period" and i + 1 < len(args):
-            options["time_period"] = args[i + 1]
-            i += 2
-        elif args[i] == "--sort" and i + 1 < len(args):
-            options["sort_by"] = args[i + 1]
-            i += 2
-        elif args[i] == "--significant":
+
+        elif flag == "--significant":
             options["significant"] = True
+
             if options["min_magnitude"] is None:
                 options["min_magnitude"] = 4.5
+
             i += 1
+
         else:
             i += 1
 
@@ -67,55 +64,89 @@ def parse_args(args):
 
 
 def run(args=None):
-    """Main application flow: fetch, transform, display.
+    """Fetch, filter, sort, and display earthquake data."""
 
-    Args:
-        args: List of CLI arguments (defaults to sys.argv[1:]).
-    """
     if args is None:
         args = sys.argv[1:]
+
+    args = list(args)
+
+    live_mode = bool(args and args[0] == "live")
+
+    if live_mode:
+        args = args[1:]
 
     options = parse_args(args)
 
     print("GeoMonitor — Earthquake Tracker")
     print("=" * 40)
 
-    # --- Request Layer ---
+    # Retrieve earthquake data from Django.
     try:
-        raw_features = fetch_earthquakes(
-            time_period=options["time_period"],
-            min_magnitude=options["min_magnitude"],
-        )
+        if live_mode:
+            print("Source: Live USGS data")
+            quakes = get_live_earthquakes()
+
+        else:
+            print("Source: GeoMonitor database")
+            quakes = get_events()
+
     except requests.exceptions.Timeout:
-        print("\nThe USGS API timed out. Try again in a moment.")
+        print("\nThe GeoMonitor API timed out.")
         return
+
     except requests.exceptions.ConnectionError:
-        print("\nCould not connect to the USGS API. Check your internet connection.")
+        print("\nCould not connect to the GeoMonitor API.")
+        print("Make sure the Django server is running.")
         return
+
     except requests.exceptions.HTTPError as e:
-        print(f"\nThe USGS API returned an error: {e}")
+        print(f"\nThe GeoMonitor API returned an error: {e}")
         return
 
-    # --- Transform Layer ---
-    quakes = [parse_earthquake(f) for f in raw_features]
+    # Filter by minimum magnitude.
+    if options["min_magnitude"] is not None:
+        quakes = filter_by_magnitude(
+            quakes,
+            options["min_magnitude"],
+        )
 
+    # Filter by location keyword.
     if options["keyword"]:
-        quakes = filter_by_keyword(quakes, options["keyword"])
+        quakes = filter_by_keyword(
+            quakes,
+            options["keyword"],
+        )
 
+    # Filter by time.
     if options["hours"]:
-        quakes = filter_by_time(quakes, options["hours"])
+        quakes = filter_by_time(
+            quakes,
+            options["hours"],
+        )
 
+    # Filter significant earthquakes.
     if options["significant"]:
         quakes = filter_by_magnitude(quakes, 4.5)
 
-    quakes = sort_earthquakes(quakes, key=options["sort_by"], reverse=True)
+    # Sort earthquake records.
+    quakes = sort_earthquakes(
+        quakes,
+        key=options["sort_by"],
+        reverse=True,
+    )
 
-    # --- Display Layer ---
+    # Display earthquake records.
     if options["significant"]:
-        display_earthquakes(quakes, formatter=format_significant_earthquake)
+        display_earthquakes(
+            quakes,
+            formatter=format_significant_earthquake,
+        )
+
     else:
         display_earthquakes(quakes)
 
+    # Display summary statistics.
     display_summary(quakes)
 
 

@@ -1,44 +1,44 @@
-"""Tests for error handling in the main application flow.
-
-These tests are FAILING — your job is to add error handling to the run()
-function in main.py so that network failures are caught and handled
-gracefully instead of crashing the app.
-"""
-
-import requests.exceptions
+import requests
 from unittest.mock import patch
 from main import run
 
 
 class TestErrorHandling:
-    """The app should handle network failures gracefully — no tracebacks."""
 
-    @patch("main.fetch_earthquakes")
+    @patch("main.get_events")
     def test_handles_timeout_without_crashing(self, mock_fetch, capsys):
-        """When the USGS API times out, the app should not crash."""
         mock_fetch.side_effect = requests.exceptions.Timeout()
 
-        run()  # Should not raise an exception
+        run([])
 
         captured = capsys.readouterr()
-        assert len(captured.out) > 0, "Expected an error message printed to the user"
 
-    @patch("main.fetch_earthquakes")
-    def test_handles_connection_error_without_crashing(self, mock_fetch, capsys):
-        """When the USGS can't be reached, the app should not crash."""
+        assert "timed out" in captured.out.lower()
+        mock_fetch.assert_called_once()
+
+    @patch("main.get_events")
+    def test_handles_connection_error_without_crashing(
+        self, mock_fetch, capsys
+    ):
         mock_fetch.side_effect = requests.exceptions.ConnectionError()
 
-        run()
+        run([])
 
         captured = capsys.readouterr()
-        assert len(captured.out) > 0, "Expected an error message printed to the user"
 
-    @patch("main.fetch_earthquakes")
+        assert "could not connect" in captured.out.lower()
+        mock_fetch.assert_called_once()
+
+    @patch("main.get_events")
     def test_handles_http_error_without_crashing(self, mock_fetch, capsys):
-        """When the USGS returns a bad status code, the app should not crash."""
-        mock_fetch.side_effect = requests.exceptions.HTTPError("500 Server Error")
+        mock_fetch.side_effect = requests.exceptions.HTTPError(
+            "500 Server Error"
+        )
 
-        run()
+        run([])
 
         captured = capsys.readouterr()
-        assert len(captured.out) > 0, "Expected an error message printed to the user"
+
+        assert "error" in captured.out.lower()
+        assert "500" in captured.out
+        mock_fetch.assert_called_once()
